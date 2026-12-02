@@ -8,6 +8,9 @@
 	"compaction": {
 		"auto": true
 	},
+	"warming": {
+		"duration": "30 minutes"
+	},
 	"agents": {
 		"compaction": {
 			"model": "opencode-go/deepseek-v4.1-flash"
@@ -81,7 +84,8 @@
 				"bridge": true,
 				"refreshSeconds": 900
 			}
-		}
+		},
+		"./plugins/warm-fix"
 	],
 	"providers": {
 		"github-copilot": {

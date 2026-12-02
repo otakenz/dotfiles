@@ -387,6 +387,10 @@ Context management uses V2's built-in compaction (`compaction.auto: true`), not 
 - Claude models pin the prompt-cache TTL to 5m (`settings.cache.ttl`); the work config does the
   same for `github-copilot`. A 5m entry can't be upgraded to 1h later: switching mid-session
   rewrites the whole prefix at the 1h price (measured), so sessions stay at 5m.
+- The work config turns on built-in `warming` (keep-alives for up to 30 minutes, every 4.5
+  minutes). `plugins/warm-fix` makes them hit the cache: keep-alives skip the `context` hook
+  where opencode-mem adds its memory block, so it reuses the last turn's system prompt.
+  Without it the first keep-alive rewrites the prefix and warming stops (measured).
 - Optional quota row: a loopback bridge (`127.0.0.1:43117/quota`) turns
   `/v1/budget/status` and `/v1/cost/summary` into one response for opencode-quota.
   It needs its own token, never the LLMi key. Before switching `llmi-budget` on in
