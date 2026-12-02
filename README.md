@@ -384,6 +384,9 @@ Context management uses V2's built-in compaction (`compaction.auto: true`), not 
   others Chat Completions with `prompt_cache_key` so LiteLLM routes a session to a warm cache.
   Measured on turn 2: Claude and GPT read the whole prefix from cache, DeepSeek usually does
   (about 10x cheaper per turn). The old Chat Completions setup sent no cache markers for Claude.
+- Claude models pin the prompt-cache TTL to 5m (`settings.cache.ttl`); the work config does the
+  same for `github-copilot`. A 5m entry can't be upgraded to 1h later: switching mid-session
+  rewrites the whole prefix at the 1h price (measured), so sessions stay at 5m.
 - Optional quota row: a loopback bridge (`127.0.0.1:43117/quota`) turns
   `/v1/budget/status` and `/v1/cost/summary` into one response for opencode-quota.
   It needs its own token, never the LLMi key. Before switching `llmi-budget` on in

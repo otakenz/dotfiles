@@ -13,6 +13,8 @@ export interface DiscoveredModel {
    * Claude: Azure behind the gateway rejects thinking.block_binding, which OpenCode adds for Claude 5.1+.
    */
   compatibility?: { supportsPromptCacheKey: true } | { supportsThinkingBlockBinding: false }
+  /** Claude only: other protocols would receive the TTL as prompt_cache_options, which the gateway may not accept. */
+  settings?: { cache: { ttl: "5m" } }
   capabilities: { tools: boolean; input: string[]; output: string[] }
   variants: never[]
   time: { released: number }
@@ -70,7 +72,7 @@ export function toInventory(models: JsonObject, info: JsonObject): DiscoveredMod
       name: model.id,
       package: runtime,
       ...(runtime === ANTHROPIC_PACKAGE
-        ? { compatibility: { supportsThinkingBlockBinding: false as const } }
+        ? { compatibility: { supportsThinkingBlockBinding: false as const }, settings: { cache: { ttl: "5m" as const } } }
         : runtime
           ? {}
           : { compatibility: { supportsPromptCacheKey: true as const } }),

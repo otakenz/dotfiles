@@ -82,5 +82,14 @@
 				"refreshSeconds": 900
 			}
 		}
-	]
+	],
+	"providers": {
+		"github-copilot": {
+			"settings": {
+				"cache": {
+					"ttl": "5m"
+				}
+			}
+		}
+	}
 }

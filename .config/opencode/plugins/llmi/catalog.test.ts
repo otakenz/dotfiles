@@ -92,6 +92,13 @@ describe("toInventory", () => {
     expect(deepseek.compatibility).not.toHaveProperty("supportsThinkingBlockBinding")
   })
 
+  test("pins the prompt-cache TTL to 5m on Claude only, so other models get no cache options", () => {
+    const [claude, gpt, deepseek] = toInventory(models, info)
+    expect(claude.settings).toEqual({ cache: { ttl: "5m" } })
+    expect(gpt).not.toHaveProperty("settings")
+    expect(deepseek).not.toHaveProperty("settings")
+  })
+
   test("converts per-token LiteLLM prices to per-million OpenCode costs", () => {
     const [claude] = toInventory(models, info)
     expect(claude.cost).toEqual([
