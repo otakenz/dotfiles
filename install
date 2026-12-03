@@ -1268,9 +1268,11 @@ _trim() {
   printf '%s' "${s%"${s##*[! ]}"}"
 }
 
-# Piece `skills`: replaces the Anthropic skills listed in upstream.conf with
-# anthropics/skills main, re-applies the local overrides and records the
-# commit. Own skills (not listed) are never touched. Review, then commit.
+# Piece `skills`: replaces the upstream skills listed in upstream.conf with
+# their repo's main (skills/<name>/), re-applies the local overrides and
+# records each repo's commit. Lines before the first `source <url>` line
+# belong to anthropics/skills. Own skills (not listed) are never touched.
+# Review, then commit.
 install_skills() {
   _info "UPDATE OPENCODE SKILLS"
 
@@ -1278,23 +1280,35 @@ install_skills() {
   local conf="${dir}/upstream.conf"
   [ -f "${conf}" ] || _error "${conf} is missing"
 
-  local tmp sha name flag desc
+  local tmp name flag desc i=0 line
+  local -a urls=(https://github.com/anthropics/skills) shas=()
+  while read -r line; do
+    case "${line}" in "source "*) urls+=("$(_trim "${line#source }")") ;; esac
+  done <"${conf}"
+
   tmp="$(mktemp -d)"
-  if ! git clone --depth=1 https://github.com/anthropics/skills.git "${tmp}/src"; then
-    rm -rf "${tmp}"
-    _error "Could not clone anthropics/skills; nothing changed"
-  fi
-  sha="$(git -C "${tmp}/src" rev-parse HEAD)"
+  for i in "${!urls[@]}"; do
+    if ! git clone --depth=1 "${urls[i]%.git}.git" "${tmp}/src${i}"; then
+      rm -rf "${tmp}"
+      _error "Could not clone ${urls[i]#https://github.com/}; nothing changed"
+    fi
+    shas+=("$(git -C "${tmp}/src${i}" rev-parse HEAD)")
+  done
 
   mkdir "${tmp}/out"
+  i=0
   while IFS='|' read -r name flag desc; do
     name="$(_trim "${name}")"
-    case "${name}" in "" | "#"* | "commit "*) continue ;; esac
-    if [ ! -f "${tmp}/src/skills/${name}/SKILL.md" ]; then
-      printf "\e[33;1mWARN:\e[0m %s is not in anthropics/skills; keeping the local copy\n" "${name}" >&2
+    case "${name}" in
+    "source "*) i=$((i + 1)) && continue ;;
+    "" | "#"* | "commit "*) continue ;;
+    esac
+    if [ ! -f "${tmp}/src${i}/skills/${name}/SKILL.md" ]; then
+      printf "\e[33;1mWARN:\e[0m %s is not in %s; keeping the local copy\n" \
+        "${name}" "${urls[i]#https://github.com/}" >&2
       continue
     fi
-    cp -R "${tmp}/src/skills/${name}" "${tmp}/out/${name}"
+    cp -R "${tmp}/src${i}/skills/${name}" "${tmp}/out/${name}"
     _skill_overrides "${tmp}/out/${name}/SKILL.md" "$(_trim "${desc}")" "$(_trim "${flag}")"
   done <"${conf}"
 
@@ -1304,13 +1318,23 @@ install_skills() {
     mv "${name}" "${dir}/"
   done
 
-  awk -v sha="${sha}" '/^commit / { print "commit " sha; found = 1; next } { print }
-    END { if (!found) print "commit " sha }' "${conf}" >"${tmp}/conf"
+  # A source's commit line goes right below its `source` line.
+  awk -v shas="${shas[*]}" '
+    BEGIN { split(shas, sha, " ") }
+    /^source / {
+      if (!sec && !found) { print "commit " sha[1]; found = 1 }
+      sec++; print; print "commit " sha[sec + 1]; next
+    }
+    /^commit / { if (!sec) { print "commit " sha[1]; found = 1 } next }
+    { print }
+    END { if (!found) print "commit " sha[1] }' "${conf}" >"${tmp}/conf"
   cat "${tmp}/conf" >"${conf}"
   rm -rf "${tmp}"
 
-  echo "Skills now at anthropics/skills ${sha:0:7}; review with:"
-  echo "  git -C ${DOTFILES_PATH} diff -- .config/opencode/skills"
+  for i in "${!urls[@]}"; do
+    echo "Skills now at ${urls[i]#https://github.com/} ${shas[i]:0:7}"
+  done
+  echo "Review with: git -C ${DOTFILES_PATH} diff -- .config/opencode/skills"
 }
 
 install_nvim_plugins() {
@@ -2387,7 +2411,7 @@ LOCAL=1 ./install
 #   wezterm  install or update WezTerm nightly (WSL: also its config
 #            and fonts on Windows)
 #   tmux     tmux plugins
-#   skills   refresh the Anthropic OpenCode skills listed in
+#   skills   refresh the upstream OpenCode skills listed in
 #            .config/opencode/skills/upstream.conf (review, then commit)
 #   health   print versions
 #   voice-input  WSL only: voice input service, Whisper model and CUDA

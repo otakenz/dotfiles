@@ -67,9 +67,11 @@ esac'
   } >"${ROOT}/fake/sudo"
   chmod +x "${ROOT}/fake/sudo"
   # FAKE_SKILLS_SRC: tree an anthropics/skills clone gets; FAKE_SKILLS_SHA: its HEAD.
+  # FAKE_SKILLS_SRC2 and FAKE_SKILLS_SHA2: the same for example.com/second.
   write_fake git '[ -z "${FAKE_EXIT_GIT:-}" ] || exit "$FAKE_EXIT_GIT"
-case "$*" in *rev-parse*) echo "${FAKE_SKILLS_SHA:-0000000}"; exit 0 ;; esac
+case "$*" in *rev-parse*) if [ "$1" = -C ] && [ -f "$2/.fakesha" ]; then cat "$2/.fakesha"; else echo "${FAKE_SKILLS_SHA:-0000000}"; fi; exit 0 ;; esac
 case "$*" in *clone*anthropics/skills*) for last; do :; done; mkdir -p "$last"; [ -z "${FAKE_SKILLS_SRC:-}" ] || cp -R "$FAKE_SKILLS_SRC/." "$last"; exit 0 ;; esac
+case "$*" in *clone*example.com/second*) for last; do :; done; mkdir -p "$last"; [ -z "${FAKE_SKILLS_SRC2:-}" ] || cp -R "$FAKE_SKILLS_SRC2/." "$last"; echo "${FAKE_SKILLS_SHA2:-0000000}" >"$last/.fakesha"; exit 0 ;; esac
 case "$*" in *clone*) for last; do :; done; mkdir -p "$last"; case "$*" in *tpm*) mkdir -p "$last/bin"; for b in install_plugins update_plugins; do printf "#!/bin/sh\necho \"$b \$*\" >>\"\$CALLS\"\n" >"$last/bin/$b"; chmod +x "$last/bin/$b"; done ;; esac ;; esac; exit 0'
   write_fake curl 'for url; do :; done
 out=
@@ -718,6 +720,31 @@ t_skills_refresh_twice() {
 t_skills_clone_failure() {
   FAKE_EXIT_GIT=1 run_skills s4 && fail "clone failure accepted"
   diff -r "${ROOT}/s4/before" "${ROOT}/s4/dotfiles/.config/opencode/skills" >/dev/null || fail "skills changed"
+}
+# A second source: h from example.com/second; a stays with anthropics/skills.
+pre_skills_second() {
+  pre_skills "${1}"
+  local s="${1}/dotfiles/.config/opencode/skills"
+  printf '\nsource https://example.com/second\ncommit oldsecond\nh | - | Short h\n' >>"${s}/upstream.conf"
+  mkdir -p "${s}/h"
+  printf -- '---\nname: h\ndescription: old\n---\nold h\n' >"${s}/h/SKILL.md"
+}
+t_skills_second_source() {
+  local src2="${ROOT}/skills-src2/skills"
+  mkdir -p "${src2}/h" "${src2}/a"
+  printf -- '---\nname: h\ndescription: H upstream\nlicense: MIT\n---\nH body v2\n' >"${src2}/h/SKILL.md"
+  printf -- '---\nname: a\ndescription: wrong a\n---\nwrong a\n' >"${src2}/a/SKILL.md"
+  FAKE_SKILLS_SRC2="${ROOT}/skills-src2" FAKE_SKILLS_SHA2=def456 run_skills s9 pre_skills_second || fail "exit"
+  local s="${ROOT}/s9/dotfiles/.config/opencode/skills"
+  grep -qxF 'description: "Short h"' "${s}/h/SKILL.md" || fail "h description not overridden"
+  grep -q '^H body v2$' "${s}/h/SKILL.md" || fail "h body not from the second source"
+  grep -q '^# A body v2$' "${s}/a/SKILL.md" || fail "a not from anthropics/skills"
+  called 'clone.*example.com/second.git' || fail "second source not cloned"
+  [ "$(grep -A1 -x 'source https://example.com/second' "${s}/upstream.conf" | tail -n 1)" = "commit def456" ] ||
+    fail "second commit not below its source line"
+  [ "$(grep -c '^commit abc123$' "${s}/upstream.conf")" -eq 1 ] || fail "first commit not recorded once"
+  ! grep -q 'oldsecond' "${s}/upstream.conf" || fail "old second commit kept"
+  grep -qx 'h | - | Short h' "${s}/upstream.conf" || fail "manifest line changed"
 }
 t_only_zsh_no_skills() {
   scenario debian

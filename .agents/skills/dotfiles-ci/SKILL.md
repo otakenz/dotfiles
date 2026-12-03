@@ -1,6 +1,6 @@
 ---
 name: dotfiles-ci
-description: Use when CI fails in the dotfiles repo (shellcheck, macOS job), before pushing changes to shell scripts, ./install, ./run or test/*.sh, when writing tests in test/install-only.sh, or refreshing the OpenCode skills from anthropics/skills.
+description: Use when CI fails in the dotfiles repo (shellcheck, macOS job), before pushing changes to shell scripts, ./install, ./run or test/*.sh, when writing tests in test/install-only.sh, or refreshing or adding upstream OpenCode skills (upstream.conf).
 ---
 
 # Dotfiles CI
@@ -20,11 +20,14 @@ The repo is public: `.githooks/pre-push` (enabled by `./install`) runs `test/pub
 
 ## Refresh the OpenCode skills
 
-`.config/opencode/skills/` is committed; `upstream.conf` lists the Anthropic
-skills, our short descriptions and `hidden` flags, and the upstream commit.
+`.config/opencode/skills/` is committed; `upstream.conf` lists the upstream
+skills, our short descriptions and `hidden` flags, and each repo's commit.
+Rows before the first `source <url>` line come from anthropics/skills; rows
+below one come from that repo's `skills/<name>/`, and its commit line sits
+right below it.
 
 ```bash
-LOCAL=1 ./install --only skills      # clone anthropics/skills main, replace listed folders, re-apply overrides
+LOCAL=1 ./install --only skills      # clone each source's main, replace listed folders, re-apply overrides
 git status --short .config/opencode/skills   # new upstream files are untracked: git diff misses them
 git add .config/opencode/skills && git diff --cached --stat
 bash test/ai-inventory.sh            # skills context budget still fits
