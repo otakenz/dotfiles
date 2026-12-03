@@ -358,8 +358,9 @@ not listed there are our own and never touched.
 
 One plugin per layer, essentials only (reasoning in the optional notes wiki; see
 `./install --wiki` under Docs below).
-Add plugins by editing `opencode.json` / `opencode_work.json` here, not with
-`opencode plugin add` (it rewrites the symlinked config).
+Add server plugins by editing `opencode.json` / `opencode_work.json` here, not with
+`opencode plugin add` (it rewrites the symlinked config). TUI-only plugins
+(`tui-plugins/`: `voice-input`, `notify`, `cache-timer`) go into `cli.json` → `plugins`.
 
 1. [obra/superpowers](https://github.com/obra/superpowers) (workflow)
 
@@ -402,6 +403,15 @@ Context management uses V2's built-in compaction (`compaction.auto: true`), not 
 - VS Code counterpart (LLMi as its own provider in VS Code chat): [`vscode-llmi/`](vscode-llmi/README.md), an
   extension that keeps the LLMi models in `chatLanguageModels.json` in sync. Built and
   installed separately (`bun run package`, then `code --install-extension`), not by `./install`.
+
+5. `cache-timer` (local TUI plugin, `.config/opencode/tui-plugins/cache-timer/`)
+
+- Footer line for Claude sessions: `cache 3:42 · kept alive 2× (2 hits)`, then `cache cold`.
+  Counts down the model's `settings.cache.ttl` (else its provider's, else 5m) from the last
+  cached turn or keep-alive; a keep-alive that read less than it wrote counts as a miss
+  (warming stops after one). Keep-alives reach the TUI only as new session totals
+  (`session.usage.updated`), so it counts a rise while the session is idle.
+- Tests: `bun test ./.config/opencode/tui-plugins/cache-timer/`
 
 #### Subagents
 
