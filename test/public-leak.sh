@@ -111,9 +111,9 @@ git log -p --cc -U0 --text --no-textconv --no-ext-diff --no-color \
     }
     !inhunk && /^\\/ { next }
   ' || {
-  printf "ERROR: reading the diff failed\n" >&2
-  exit 2
-}
+    printf "ERROR: reading the diff failed\n" >&2
+    exit 2
+  }
 
 hits=""
 if [ -s "${content}" ]; then
