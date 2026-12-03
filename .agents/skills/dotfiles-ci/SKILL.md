@@ -1,6 +1,6 @@
 ---
 name: dotfiles-ci
-description: Use when CI fails in the dotfiles repo (shellcheck, macOS job), before pushing changes to shell scripts, ./install, ./run or test/*.sh, when writing tests in test/install-only.sh, or refreshing or adding upstream OpenCode skills (upstream.conf).
+description: Use when CI fails in the dotfiles repo (shellcheck, macOS job), before pushing changes to shell scripts, ./install, ./run or test/*.sh, when writing tests in test/install-only.sh, refreshing or adding upstream OpenCode skills (upstream.conf), or checking an OpenCode TUI plugin live before merging.
 ---
 
 # Dotfiles CI
@@ -80,6 +80,42 @@ bash test/ai-inventory.sh            # add --record to write the daily context t
 To check an older commit, run the same commands in a worktree:
 `git worktree add /tmp/opencode/ci-SHA SHA`, then `git worktree remove` it.
 To only read a file as it was, `git show SHA:path` is enough.
+
+## Check a TUI plugin live (before merging)
+
+`bun test` covers a plugin's pure logic only; the `@opencode/plugin/tui`,
+Solid and OpenTUI types ship inside the OpenCode binary, so there is no
+offline type check. Run a throwaway TUI that loads the worktree's plugin
+plus a logging probe; the shared config and other sessions stay untouched:
+
+```bash
+# cli.json with absolute plugin paths (relative ones resolve against ~/.config/opencode)
+jq -c '.plugins = [{"package":"/ABS/WORKTREE/.config/opencode/tui-plugins/NAME"},{"package":"/tmp/opencode/probe"}]' \
+  ~/dotfiles/.config/opencode/cli.json > /tmp/opencode/probe-cli.json
+cat > /tmp/opencode/probe-run.sh <<'EOF'   # no shebang: CI shellchecks files with one
+export OPENCODE_CLI_CONFIG_CONTENT="$(cat /tmp/opencode/probe-cli.json)"   # TUI config
+export OPENCODE_CONFIG_CONTENT='{"model":"PROVIDER/MODEL"}'                # server config, merged
+exec opencode --standalone --prompt "Reply with just: ok" /tmp/opencode 2>/tmp/opencode/probe.err
+EOF
+tmux new-session -d -s probe -x 160 -y 45 sh /tmp/opencode/probe-run.sh
+tmux capture-pane -p -t probe | tail -5        # footer and status line
+tmux kill-session -t probe                      # then rm the /tmp/opencode/probe* files
+```
+
+- `--standalone` runs a private server, so `OPENCODE_CONFIG_CONTENT` applies
+  and the background service is not touched. `--prompt` sends the first
+  prompt; further ones go through `tmux send-keys -t probe '...' Enter`.
+- The agent's own `model` wins over the top-level one: the probe line shows
+  which model actually ran. Each run costs one real turn.
+- The probe is its own package (`/tmp/opencode/probe/package.json` with
+  `"exports": {"./tui": "./src/tui.ts"}`), never an edit to the plugin under
+  test. Its `setup` subscribes `context.data.on(type, ...)` for the events
+  in question and `appendFileSync`s `type`, `sessionID`,
+  `context.data.session.status(id)` and `event.created` to
+  `/tmp/opencode/probe.log`; read that log for order and payloads.
+- Events the server marks internal (e.g. `session.usage.recorded`) never
+  reach a TUI even though the client types list them; the probe log is the
+  check.
 
 ## `test/install-only.sh` (`./install --only` pieces)
 
