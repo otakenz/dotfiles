@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { classifyUsage, clock, isClaude, onKeepAlive, onTurn, parseTtl, render, ttlFor, type Tokens } from "./format.ts"
+import { classifyUsage, clock, isClaude, onKeepAlive, onStart, onTurn, parseTtl, render, ttlFor, type Tokens } from "./format.ts"
 
 const t = (read: number, write: number): Tokens => ({ cache: { read, write } })
 
@@ -46,6 +46,12 @@ describe("onTurn", () => {
     expect(onTurn(prev, t(0, 0), 9)).toBe(prev)
     expect(onTurn(undefined, t(0, 0), 9)).toBeUndefined()
   })
+})
+
+describe("onStart", () => {
+  test("a request restarts a running countdown at once", () =>
+    expect(onStart({ touched: 1, kept: 2, hits: 2 }, 50)).toEqual({ touched: 50, kept: 0, hits: 0 }))
+  test("nothing before the first cached turn", () => expect(onStart(undefined, 50)).toBeUndefined())
 })
 
 describe("onKeepAlive", () => {

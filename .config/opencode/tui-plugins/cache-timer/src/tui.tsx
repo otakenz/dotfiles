@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createSignal } from "solid-js"
-import { classifyUsage, isClaude, onKeepAlive, onTurn, render, ttlFor, type Cache, type Usage } from "./format.ts"
+import { classifyUsage, isClaude, onKeepAlive, onStart, onTurn, render, ttlFor, type Cache, type Usage } from "./format.ts"
 
 const MAX_TICK = 24 * 3_600_000
 
@@ -10,7 +10,7 @@ export default Plugin.define({
     const [caches, setCaches] = createSignal(new Map<string, Cache>())
     const [now, setNow] = createSignal(Date.now())
     const usage = new Map<string, Usage>()
-    const started = new Map<string, number>()
+    const started = new Map<string, { at: number; before: Cache | undefined }>()
     const synced = new Set<string>()
     let timer: ReturnType<typeof setInterval> | undefined
 
@@ -68,20 +68,36 @@ export default Plugin.define({
       }
 
     const off = [
-      // The cache lifetime starts when the request is sent.
-      context.data.on("session.step.started", guard((event) => started.set(event.data.sessionID, event.created))),
+      // The cache lifetime starts when the request is sent: show it now, confirm it when the step ends.
+      context.data.on(
+        "session.step.started",
+        guard((event) => {
+          const { sessionID } = event.data
+          const before = caches().get(sessionID)
+          started.set(sessionID, { at: event.created, before })
+          update(sessionID, onStart(before, event.created))
+        }),
+      ),
       context.data.on(
         "session.step.ended",
         guard((event) => {
           const { sessionID, tokens } = event.data
           expectUsage(sessionID)
-          update(sessionID, onTurn(caches().get(sessionID), tokens, started.get(sessionID) ?? event.created))
+          const start = started.get(sessionID)
+          started.delete(sessionID)
+          const prev = start ? start.before : caches().get(sessionID)
+          update(sessionID, onTurn(prev, tokens, start?.at ?? event.created))
         }),
       ),
       context.data.on(
         "session.step.failed",
         guard((event) => {
-          if (event.data.cost !== undefined && event.data.tokens !== undefined) expectUsage(event.data.sessionID)
+          const { sessionID } = event.data
+          if (event.data.cost !== undefined && event.data.tokens !== undefined) expectUsage(sessionID)
+          // A failed request may not have reached the cache: back to the countdown before it.
+          const start = started.get(sessionID)
+          started.delete(sessionID)
+          if (start) update(sessionID, start.before)
         }),
       ),
       context.data.on("session.compaction.ended", guard((event) => expectUsage(event.data.sessionID))),

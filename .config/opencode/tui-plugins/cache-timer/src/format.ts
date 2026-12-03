@@ -21,6 +21,11 @@ export function isClaude(model: { modelID: string; family?: string } | undefined
   return !!model && /claude/i.test(`${model.modelID} ${model.family ?? ""}`)
 }
 
+// A request resends the cached prefix, so its start already restarts the cache lifetime; the step's end confirms it.
+export function onStart(prev: Cache | undefined, at: number): Cache | undefined {
+  return prev && { touched: at, kept: 0, hits: 0 }
+}
+
 // An agent turn that used the cache restarts the countdown; keep-alives count from there.
 export function onTurn(prev: Cache | undefined, tokens: Tokens, at: number): Cache | undefined {
   return tokens.cache.read + tokens.cache.write > 0 ? { touched: at, kept: 0, hits: 0 } : prev
