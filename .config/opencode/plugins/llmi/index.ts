@@ -1,7 +1,7 @@
 import { Model, Plugin, Provider } from "@opencode/plugin"
 import type { ConnectionInfo as Connection } from "@opencode/client"
 import type { Server } from "node:http"
-import { connectionKey, toInventory, type DiscoveredModel } from "./catalog.ts"
+import { connectionKey, retryDelay, toInventory, type DiscoveredModel } from "./catalog.ts"
 import { startBridge } from "./bridge.ts"
 
 const providerID = Provider.ID.make("aumovio-llmi")
@@ -60,6 +60,10 @@ export default Plugin.define({
     }
     let published: { models: DiscoveredModel[]; connection: Connection } | undefined
     let generation = 0
+    let failures = 0
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let closed = false
+    const seconds = typeof ctx.options.refreshSeconds === "number" ? ctx.options.refreshSeconds : 900
 
     const credential = async (connection: Connection) => {
       const value = await ctx.integration.connection.resolve(connection)
@@ -78,8 +82,19 @@ export default Plugin.define({
       })
     })
 
+    // Each location runs its own instance and all fetch at once; the 10s timeout also covers
+    // reading the body, so one instance can time out while the others publish. Retry soon.
+    const failed = (current: number) => {
+      if (closed || current !== generation) return
+      const delay = retryDelay(++failures, seconds)
+      if (delay === undefined) return
+      retry = setTimeout(() => void refresh(), delay)
+    }
+
     const refresh = async () => {
       const current = ++generation
+      clearTimeout(retry)
+      retry = undefined
       try {
         const connection = await ctx.integration.connection.active(providerID)
         const auth = connection ? await credential(connection) : undefined
@@ -103,20 +118,22 @@ export default Plugin.define({
         ])
         if (!modelsResponse.ok || !infoResponse.ok) {
           console.warn(`[llmi] catalog refresh failed: models=${modelsResponse.status} info=${infoResponse.status}`)
+          failed(current)
           return
         }
         const models = toInventory(await modelsResponse.json(), await infoResponse.json())
         if (current !== generation) return
         published = { models, connection }
+        failures = 0
         await ctx.provider.reload()
         console.log(`[llmi] published ${models.length} chat models with gateway pricing`)
       } catch (error) {
         console.warn(`[llmi] catalog refresh failed: ${String(error).slice(0, 160)}`)
+        failed(current)
       }
     }
 
     await refresh()
-    const seconds = typeof ctx.options.refreshSeconds === "number" ? ctx.options.refreshSeconds : 900
     const timer = seconds > 0 ? setInterval(() => void refresh(), seconds * 1000) : undefined
 
     const events = new AbortController()
@@ -146,7 +163,9 @@ export default Plugin.define({
     }
 
     return () => {
+      closed = true
       if (timer) clearInterval(timer)
+      clearTimeout(retry)
       events.abort()
       releaseBridge?.()
     }

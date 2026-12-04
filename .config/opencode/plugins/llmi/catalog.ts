@@ -41,6 +41,16 @@ export function connectionKey(
   return connection.type === "credential" ? `credential:${connection.id}` : `env:${connection.name}`
 }
 
+/**
+ * Delay before retrying a failed catalog refresh: 30s, doubling per failure, and none once
+ * the regular refresh (or 15 minutes when it is off) would come first.
+ */
+export function retryDelay(failures: number, refreshSeconds: number): number | undefined {
+  const delay = 30_000 * 2 ** (failures - 1)
+  const limit = (refreshSeconds > 0 ? refreshSeconds : 900) * 1000
+  return delay < limit ? delay : undefined
+}
+
 function perMillion(value: unknown): number {
   return Math.round((finite(value) ?? 0) * 1e12) / 1e6
 }

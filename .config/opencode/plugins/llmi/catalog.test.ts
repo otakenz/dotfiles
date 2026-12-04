@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { connectionKey, runtimePackage, toInventory } from "./catalog.ts"
+import { connectionKey, retryDelay, runtimePackage, toInventory } from "./catalog.ts"
 
 describe("connectionKey", () => {
   test("distinguishes stored credentials by id and env connections by name", () => {
@@ -8,6 +8,19 @@ describe("connectionKey", () => {
     expect(connectionKey({ type: "credential", id: "cred_a", label: "renamed", method: "key" })).toBe(
       connectionKey({ type: "credential", id: "cred_a", label: "x", method: "key" }),
     )
+  })
+})
+
+describe("retryDelay", () => {
+  test("retries a failed refresh after 30s, doubling until the regular refresh is sooner", () => {
+    expect([1, 2, 3, 4, 5].map((failures) => retryDelay(failures, 900))).toEqual([30_000, 60_000, 120_000, 240_000, 480_000])
+    expect(retryDelay(6, 900)).toBeUndefined()
+  })
+
+  test("does not retry when the regular refresh comes first or is off", () => {
+    expect(retryDelay(1, 20)).toBeUndefined()
+    expect(retryDelay(1, 0)).toBe(30_000)
+    expect(retryDelay(6, 0)).toBeUndefined()
   })
 })
 
