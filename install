@@ -339,6 +339,10 @@ _brew_env() {
 _install_packages_macos() {
   _brew_env
 
+  # brew install can skip its auto-update (hosted CI runners do), and would
+  # then install the formula versions from the image build.
+  brew update
+
   # shellcheck disable=SC2086
   brew install ${BREW_PACKAGES}
 
