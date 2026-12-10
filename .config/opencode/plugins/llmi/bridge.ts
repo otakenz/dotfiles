@@ -3,26 +3,13 @@ import { timingSafeEqual } from "node:crypto"
 
 type JsonObject = Record<string, unknown>
 
-function pick(source: JsonObject, fields: string[]): JsonObject {
-  return Object.fromEntries(fields.filter((field) => field in source).map((field) => [field, source[field]]))
-}
+/** One quota-v1 row: opencode-quota shows exactly these, so no gateway metadata reaches it. */
+type Entry =
+  | { kind: "percent"; name: string; resultType: string; label: string; percentRemaining: number }
+  | { kind: "value"; name: string; resultType: string; label: string; value: string }
 
-/** Keep quota responses deliberately small: account/key metadata does not belong on the bridge. */
-export function sanitizeBudget(body: JsonObject): JsonObject {
-  return pick(body, ["spend", "max_budget", "pct_used"])
-}
-
-export function sanitizeCostSummary(body: JsonObject): JsonObject {
-  return pick(body, ["from", "to", "input_tokens", "output_tokens", "cost_usd", "request_count", "currency"])
-}
-
-export function combineQuota(budget: JsonObject, cost: JsonObject): JsonObject {
-  return {
-    ...sanitizeBudget(budget),
-    cost_usd_7d: cost.cost_usd,
-    requests_7d: cost.request_count,
-  }
-}
+/** The last good row of one gateway call, and why the latest call failed (if it did). */
+type Part = { row?: Entry; at?: number; error?: string }
 
 export interface BridgeOptions {
   baseURL: string
@@ -31,17 +18,54 @@ export interface BridgeOptions {
   token: string
   getAuthorization: () => Promise<string | undefined>
   cacheMs?: number
+  now?: () => number
 }
 
-async function fetchObject(url: string, authorization: string | undefined): Promise<JsonObject> {
-  const result = await fetch(url, {
-    headers: authorization ? { Authorization: authorization } : {},
-    // Stay under opencode-quota's 5 s requestTimeoutMs so it gets a 502, not a timeout.
-    signal: AbortSignal.timeout(4_000),
-  })
-  const body = await result.json()
-  if (!result.ok || !body || typeof body !== "object" || Array.isArray(body)) throw new Error(`LLMi ${result.status}`)
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
+
+async function fetchObject(url: string, authorization: string): Promise<JsonObject> {
+  let result: Response
+  try {
+    result = await fetch(url, {
+      headers: { Authorization: authorization },
+      // Stay under opencode-quota's 5 s requestTimeoutMs so it gets an answer, not a timeout.
+      signal: AbortSignal.timeout(4_000),
+    })
+  } catch (error) {
+    throw new Error((error as Error).name === "TimeoutError" ? "timeout" : "unreachable")
+  }
+  if (!result.ok) throw new Error(`gateway ${result.status}`)
+  const body = await result.json().catch(() => undefined)
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad reply")
   return body as JsonObject
+}
+
+function budgetRow(body: JsonObject): Entry {
+  const { spend, max_budget: max } = body
+  if (typeof spend !== "number" || typeof max !== "number" || !Number.isFinite(spend) || !(max > 0)) {
+    throw new Error("bad reply")
+  }
+  return { kind: "percent", name: "Budget", resultType: "budget", label: "Budget:", percentRemaining: ((max - spend) / max) * 100 }
+}
+
+function spendRow(body: JsonObject): Entry {
+  const cost = body.cost_usd
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) throw new Error("bad reply")
+  return { kind: "value", name: "Spend 7d", resultType: "spend", label: "7d spend:", value: usd.format(cost) }
+}
+
+function age(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 60) return `${minutes}m`
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`
+  return `${Math.floor(minutes / (24 * 60))}d`
+}
+
+function problem(label: string, part: Part, now: number): string | undefined {
+  if (!part.error) return undefined
+  return part.row && part.at !== undefined
+    ? `${label} from ${age(now - part.at)} ago (${part.error})`
+    : `${label} unavailable (${part.error})`
 }
 
 export function tokenMatches(header: string | undefined, token: string): boolean {
@@ -53,27 +77,45 @@ export function tokenMatches(header: string | undefined, token: string): boolean
 
 /**
  * Local-only adapter for opencode-quota: it allows one definition per provider and rejects URLs
- * with query strings, while LLMi needs `?user_id=` and two endpoints.
+ * with query strings, while LLMi needs `?user_id=` and two endpoints. Answers in quota-v1 so a
+ * failing endpoint keeps its last good row and adds a Status row instead of hiding everything.
  */
 export function startBridge(port: number, options: BridgeOptions): Server {
   const cacheMs = options.cacheMs ?? 60_000
-  let cached: { at: number; body: Promise<JsonObject> } | undefined
+  const now = options.now ?? Date.now
+  const budget: Part = {}
+  const cost: Part = {}
+  let cached: { at: number; body: Promise<Entry[]> } | undefined
+
+  const update = async (part: Part, load: () => Promise<Entry>) => {
+    try {
+      part.row = await load()
+      part.at = now()
+      part.error = undefined
+    } catch (error) {
+      part.error = (error as Error).message
+    }
+  }
+
+  const entries = async (): Promise<Entry[]> => {
+    const authorization = await options.getAuthorization().catch(() => undefined)
+    if (!authorization) return [{ kind: "value", name: "Status", resultType: "status", label: "Status:", value: "no LLMi key" }]
+    await Promise.all([
+      update(budget, async () =>
+        budgetRow(await fetchObject(`${options.baseURL}/v1/budget/status?user_id=${encodeURIComponent(options.userID)}`, authorization)),
+      ),
+      update(cost, async () => spendRow(await fetchObject(`${options.baseURL}/v1/cost/summary`, authorization))),
+    ])
+    const rows = [budget.row, cost.row].filter((row): row is Entry => row !== undefined)
+    const problems = [problem("budget", budget, now()), problem("7d spend", cost, now())].filter(Boolean)
+    if (problems.length > 0) rows.push({ kind: "value", name: "Status", resultType: "status", label: "Status:", value: problems.join("; ") })
+    return rows
+  }
 
   const quota = () => {
-    if (cached && Date.now() - cached.at < cacheMs) return cached.body
-    const body = (async () => {
-      const authorization = await options.getAuthorization()
-      const [budget, cost] = await Promise.all([
-        fetchObject(`${options.baseURL}/v1/budget/status?user_id=${encodeURIComponent(options.userID)}`, authorization),
-        fetchObject(`${options.baseURL}/v1/cost/summary`, authorization),
-      ])
-      return combineQuota(budget, cost)
-    })()
-    cached = { at: Date.now(), body }
-    body.catch(() => {
-      if (cached?.body === body) cached = undefined
-    })
-    return body
+    if (cached && now() - cached.at < cacheMs) return cached.body
+    cached = { at: now(), body: entries() }
+    return cached.body
   }
 
   const server = createServer(async (request, response) => {
@@ -91,14 +133,8 @@ export function startBridge(port: number, options: BridgeOptions): Server {
       response.writeHead(404).end()
       return
     }
-    try {
-      const body = await quota()
-      response.writeHead(200, { "content-type": "application/json" })
-      response.end(JSON.stringify(body))
-    } catch {
-      response.writeHead(502, { "content-type": "application/json" })
-      response.end(JSON.stringify({ error: "LLMi quota unavailable" }))
-    }
+    response.writeHead(200, { "content-type": "application/json" })
+    response.end(JSON.stringify({ version: "quota-v1", entries: await quota() }))
   })
   return server.listen(port, "127.0.0.1")
 }

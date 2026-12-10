@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { combineQuota, sanitizeBudget, sanitizeCostSummary, startBridge, tokenMatches } from "./bridge.ts"
+import { startBridge, tokenMatches } from "./bridge.ts"
 
 describe("tokenMatches", () => {
   test("never matches when no token is configured", () => {
@@ -13,48 +13,6 @@ describe("tokenMatches", () => {
     expect(tokenMatches("Bearer abc", "abc")).toBe(true)
     expect(tokenMatches("Bearer abd", "abc")).toBe(false)
     expect(tokenMatches("abc", "abc")).toBe(false)
-  })
-})
-
-describe("quota bridge sanitization", () => {
-  test("combines budget and 7-day spend into one flat quota object", () => {
-    expect(
-      combineQuota(
-        { spend: 4.4, max_budget: 200, pct_used: 2.2, user_id: "x" },
-        { key_prefix: "secret", cost_usd: 0.02, request_count: 12, currency: "USD" },
-      ),
-    ).toEqual({ spend: 4.4, max_budget: 200, pct_used: 2.2, cost_usd_7d: 0.02, requests_7d: 12 })
-  })
-
-  test("keeps only the three budget fields", () => {
-    expect(
-      sanitizeBudget({ spend: 4.438052, max_budget: 200, pct_used: 2.2, user_id: "someone", extra: true }),
-    ).toEqual({ spend: 4.438052, max_budget: 200, pct_used: 2.2 })
-  })
-
-  test("drops the key prefix from cost summaries", () => {
-    const result = sanitizeCostSummary({
-      key_prefix: "secret-prefix",
-      from: "2026-11-13T00:00:00Z",
-      to: "2026-11-20T00:00:00Z",
-      input_tokens: 26554,
-      output_tokens: 12,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-      cost_usd: 0.0116996,
-      request_count: 6,
-      currency: "USD",
-    })
-    expect(result).toEqual({
-      from: "2026-11-13T00:00:00Z",
-      to: "2026-11-20T00:00:00Z",
-      input_tokens: 26554,
-      output_tokens: 12,
-      cost_usd: 0.0116996,
-      request_count: 6,
-      currency: "USD",
-    })
-    expect(JSON.stringify(result)).not.toContain("secret-prefix")
   })
 })
 
@@ -70,30 +28,57 @@ describe("quota bridge server", () => {
     return (server.address() as AddressInfo).port
   }
 
-  async function setup() {
-    const upstream = { calls: 0, authorization: [] as (string | undefined)[] }
+  // Mirrors the real gateway replies, including the fields the bridge must not pass on.
+  const budgetOK = { user_id: "me", spend: 50, max_budget: 200, pct_used: 25, budget_reset_at: null }
+  const costOK = {
+    key_prefix: "secret-prefix",
+    from: "2026-12-03T06:15:41Z",
+    to: "2026-12-10T06:15:41Z",
+    input_tokens: 1125307,
+    output_tokens: 100919,
+    cost_usd: 41.2,
+    request_count: 312,
+    currency: "USD",
+  }
+  const platformDown = { error: { code: "platform_error", message: "platform error 503" } }
+  type Reply = [number, unknown]
+
+  async function setup(options: { authorization?: string | undefined; cacheMs?: number } = {}) {
+    const upstream = {
+      calls: 0,
+      authorization: [] as (string | undefined)[],
+      budget: [200, budgetOK] as Reply,
+      cost: [200, costOK] as Reply,
+    }
+    const clock = { now: Date.parse("2026-12-10T14:00:00Z") }
     const gateway = createServer((request, response) => {
       upstream.calls++
       upstream.authorization.push(request.headers.authorization)
-      response.writeHead(200, { "content-type": "application/json" })
-      response.end(
-        JSON.stringify(
-          request.url?.startsWith("/v1/budget/status")
-            ? { spend: 1, max_budget: 200, pct_used: 0.5 }
-            : { cost_usd: 0.25, request_count: 3, key_prefix: "secret" },
-        ),
-      )
+      const [status, body] = request.url?.startsWith("/v1/budget/status") ? upstream.budget : upstream.cost
+      response.writeHead(status, { "content-type": "application/json" })
+      response.end(JSON.stringify(body))
     }).listen(0, "127.0.0.1")
     const gatewayPort = await listen(gateway)
     const bridge = startBridge(0, {
       baseURL: `http://127.0.0.1:${gatewayPort}`,
       userID: "me",
       token: "bridge-token",
-      getAuthorization: async () => "Bearer gateway-key",
+      getAuthorization: async () => ("authorization" in options ? options.authorization : "Bearer gateway-key"),
+      cacheMs: options.cacheMs ?? 0,
+      now: () => clock.now,
     })
     const port = await listen(bridge)
-    return { upstream, url: `http://127.0.0.1:${port}/quota` }
+    const url = `http://127.0.0.1:${port}/quota`
+    const get = async () => {
+      const response = await fetch(url, { headers: { Authorization: "Bearer bridge-token" } })
+      return { status: response.status, text: await response.text() }
+    }
+    return { upstream, clock, url, get }
   }
+
+  const budgetRow = { kind: "percent", name: "Budget", resultType: "budget", label: "Budget:", percentRemaining: 75 }
+  const spendRow = { kind: "value", name: "Spend 7d", resultType: "spend", label: "7d spend:", value: "$41.20" }
+  const statusRow = (value: string) => ({ kind: "value", name: "Status", resultType: "status", label: "Status:", value })
 
   test("rejects every request when no bridge token is configured", async () => {
     const bridge = startBridge(0, {
@@ -130,13 +115,70 @@ describe("quota bridge server", () => {
     expect(upstream.calls).toBe(0)
   })
 
-  test("serves sanitized quota with the token and caches upstream calls", async () => {
-    const { upstream, url } = await setup()
-    const headers = { Authorization: "Bearer bridge-token" }
-    const first = await (await fetch(url, { headers })).json()
-    await fetch(url, { headers })
-    expect(first).toEqual({ spend: 1, max_budget: 200, pct_used: 0.5, cost_usd_7d: 0.25, requests_7d: 3 })
-    expect(upstream.calls).toBe(2)
+  test("serves budget and 7d spend as quota-v1 rows without gateway metadata", async () => {
+    const { upstream, get } = await setup()
+    const { status, text } = await get()
+    expect(status).toBe(200)
+    expect(JSON.parse(text)).toEqual({ version: "quota-v1", entries: [budgetRow, spendRow] })
+    expect(text).not.toContain("secret-prefix")
     expect(upstream.authorization).toEqual(["Bearer gateway-key", "Bearer gateway-key"])
+  })
+
+  test("caches upstream calls", async () => {
+    const { upstream, get } = await setup({ cacheMs: 60_000 })
+    await get()
+    await get()
+    expect(upstream.calls).toBe(2)
+  })
+
+  test("keeps the 7d spend row and shows the error when the budget platform is down", async () => {
+    const { upstream, get } = await setup()
+    upstream.budget = [502, platformDown]
+    const { status, text } = await get()
+    expect(status).toBe(200)
+    expect(JSON.parse(text).entries).toEqual([spendRow, statusRow("budget unavailable (gateway 502)")])
+  })
+
+  test("keeps the last good budget and says how old it is", async () => {
+    const { upstream, clock, get } = await setup()
+    await get()
+    upstream.budget = [502, platformDown]
+    clock.now += 12 * 60_000
+    expect(JSON.parse((await get()).text).entries).toEqual([
+      budgetRow,
+      spendRow,
+      statusRow("budget from 12m ago (gateway 502)"),
+    ])
+    clock.now += 3 * 60 * 60_000
+    expect(JSON.parse((await get()).text).entries[2]).toEqual(statusRow("budget from 3h ago (gateway 502)"))
+  })
+
+  test("drops the status row once the gateway answers again", async () => {
+    const { upstream, get } = await setup()
+    upstream.budget = [502, platformDown]
+    await get()
+    upstream.budget = [200, budgetOK]
+    expect(JSON.parse((await get()).text).entries).toEqual([budgetRow, spendRow])
+  })
+
+  test("shows both errors when nothing is known", async () => {
+    const { upstream, get } = await setup()
+    upstream.budget = [502, platformDown]
+    upstream.cost = [401, { error: { code: "invalid_key" } }]
+    expect(JSON.parse((await get()).text).entries).toEqual([
+      statusRow("budget unavailable (gateway 502); 7d spend unavailable (gateway 401)"),
+    ])
+  })
+
+  test("treats a budget reply without a positive max_budget as an error", async () => {
+    const { upstream, get } = await setup()
+    upstream.budget = [200, { ...budgetOK, max_budget: 0 }]
+    expect(JSON.parse((await get()).text).entries).toEqual([spendRow, statusRow("budget unavailable (bad reply)")])
+  })
+
+  test("asks nothing upstream without an LLMi key", async () => {
+    const { upstream, get } = await setup({ authorization: undefined })
+    expect(JSON.parse((await get()).text).entries).toEqual([statusRow("no LLMi key")])
+    expect(upstream.calls).toBe(0)
   })
 })

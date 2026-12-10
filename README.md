@@ -394,8 +394,11 @@ Context management uses V2's built-in compaction (`compaction.auto: true`), not 
   minutes). `plugins/warm-fix` makes them hit the cache: keep-alives skip the `context` hook
   where opencode-mem adds its memory block, so it reuses the last turn's system prompt.
   Without it the first keep-alive rewrites the prefix and warming stops (measured).
-- Optional quota row: a loopback bridge (`127.0.0.1:43117/quota`) turns
-  `/v1/budget/status` and `/v1/cost/summary` into one response for opencode-quota.
+- Optional quota rows: a loopback bridge (`127.0.0.1:43117/quota`) turns
+  `/v1/budget/status` and `/v1/cost/summary` into `quota-v1` rows (Budget, 7d spend) for
+  opencode-quota (`llmi-budget`: `mode: "remote-api"`, `format: "quota-v1"`, no adapter).
+  When a call fails (the budget platform often answers 502), its last good row stays and a
+  Status row says what is stale and why, instead of all rows disappearing.
   It needs its own token, never the LLMi key. Before switching `llmi-budget` on in
   `/quota_settings`: `opencode service set env LLMI_QUOTA_TOKEN "$(openssl rand -hex 32)"`,
   then `opencode service restart`. Without the token the bridge rejects every request.
