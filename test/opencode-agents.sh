@@ -204,6 +204,19 @@ if cr:
         got = effect(cr, action, res)
         if (got == "allow") != (want == "allow"):
             fail(f"cpp-reviewer: {action} '{res}' is {got}, want {want}")
+# jira, confluence: attachments and edit files are shared through /tmp/opencode.
+for aid in ["jira", "confluence"]:
+    a = agents.get(aid)
+    if a:
+        for action, res, want in [
+            ("external_directory", "/tmp/opencode/check/*", "allow"),
+            ("read", "/tmp/opencode/check/a.md", "allow"),
+            ("external_directory", f"{H}/some-repo/*", "not allow"),
+            ("edit", "/tmp/opencode/check/a.md", "not allow"),
+        ]:
+            got = effect(a, action, res)
+            if (got == "allow") != (want == "allow"):
+                fail(f"{aid}: {action} '{res}' is {got}, want {want}")
 expect("release-mapper", "tar -tf sdk.tar.gz", "allow")
 expect("release-mapper", "tar -xzf sdk.tar.gz -C /tmp/opencode/sdk-0.3.0", "allow")
 expect("release-mapper", "tar -xf sdk.tar -C src", "not allow")

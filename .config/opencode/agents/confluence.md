@@ -5,6 +5,7 @@ model: opencode-go/deepseek-v4.1-flash
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
+  - { action: external_directory, resource: "/tmp/opencode/*", effect: allow }
   - { action: "mcp?atlassian_confluence*", resource: "*", effect: allow }
 ---
 
