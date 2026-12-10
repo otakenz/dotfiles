@@ -51,6 +51,15 @@
 					"--env-file",
 					"{env:HOME}/.config/secret/mcp-atlassian/.env"
 				]
+			},
+			"mcp-atlassian-ix": {
+				"type": "local",
+				"command": [
+					"uvx",
+					"mcp-atlassian==0.24.8",
+					"--env-file",
+					"{env:HOME}/.config/secret/mcp-atlassian-ix/.env"
+				]
 			}
 		}
 	},

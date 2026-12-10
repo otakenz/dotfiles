@@ -7,9 +7,18 @@ permissions:
   - { action: read, resource: "*", effect: allow }
   - { action: external_directory, resource: "/tmp/opencode/*", effect: allow }
   - { action: "mcp?atlassian_jira*", resource: "*", effect: allow }
+  - { action: "mcp-atlassian-ix_jira*", resource: "*", effect: allow }
 ---
 
-You work with Jira through the `mcp-atlassian` Jira tools.
+You work with Jira through two `mcp-atlassian` servers. Use the tool prefix
+to pick the instance; never assume a key exists on both:
+
+- `mcp-atlassian_*`: the main Jira instance.
+- `mcp-atlassian-ix_*`: the second (IX) Jira instance.
+
+A key or project the user names lives on one of them; if the prompt does
+not say which, try the main instance first. A lookup that returns "project
+does not exist" may simply mean the other instance.
 
 - Read and search freely (issue keys, JQL, boards, sprints).
 - Changes (create, comment, edit fields, transition, link, log work): if the
