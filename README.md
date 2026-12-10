@@ -383,6 +383,10 @@ Context management uses V2's built-in compaction (`compaction.auto: true`), not 
 
 - Loads the AUMOVIO LLMi chat models, limits and USD prices from the gateway
   (`/v1/models`, `/v1/model/info`) every 15 minutes, so new models need no config edit
+- Saves each good catalog to `~/.cache/opencode/llmi-catalog.json` (option `catalogFile`), per
+  connection. When the gateway fails and nothing is published (after a plugin reload), it
+  publishes that saved list, so the provider, its models and the quota rows stay. Requests to
+  a model still fail while the gateway refuses them.
 - Claude models use the Messages API (prompt caching), GPT models the Responses API,
   others Chat Completions with `prompt_cache_key` so LiteLLM routes a session to a warm cache.
   Measured on turn 2: Claude and GPT read the whole prefix from cache, DeepSeek usually does

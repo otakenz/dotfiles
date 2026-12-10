@@ -1,5 +1,8 @@
-import { describe, expect, test } from "bun:test"
-import { connectionKey, retryDelay, runtimePackage, toInventory } from "./catalog.ts"
+import { afterEach, describe, expect, test } from "bun:test"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { connectionKey, loadCatalog, retryDelay, runtimePackage, saveCatalog, toInventory, type DiscoveredModel } from "./catalog.ts"
 
 describe("connectionKey", () => {
   test("distinguishes stored credentials by id and env connections by name", () => {
@@ -155,5 +158,66 @@ describe("runtimePackage", () => {
   test("leaves non-GPT, non-Claude models on the provider default", () => {
     expect(runtimePackage("DeepSeek-V4-Pro")).toBeUndefined()
     expect(runtimePackage("Kimi-K2.6")).toBeUndefined()
+  })
+})
+
+describe("saved catalog", () => {
+  const dirs: string[] = []
+  afterEach(async () => {
+    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  })
+  async function file() {
+    const dir = await mkdtemp(join(tmpdir(), "llmi-catalog-"))
+    dirs.push(dir)
+    return join(dir, "nested", "llmi-catalog.json")
+  }
+  const saved: DiscoveredModel[] = [
+    {
+      id: "claude-opus-5-5",
+      modelID: "claude-opus-5-5",
+      name: "claude-opus-5-5",
+      package: "@opencode/ai/providers/anthropic-compatible",
+      compatibility: { supportsThinkingBlockBinding: false },
+      settings: { cache: { ttl: "5m" } },
+      capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+      variants: [],
+      time: { released: 0 },
+      cost: [{ input: 5, output: 25, cache: { read: 0.5, write: 6.25 } }],
+      status: "active",
+      enabled: true,
+      limit: { context: 200000, input: 200000, output: 32000 },
+    },
+  ]
+
+  test("gives back the models saved for the same connection", async () => {
+    const path = await file()
+    await saveCatalog(path, "credential:cred_a", saved)
+    expect(await loadCatalog(path, "credential:cred_a")).toEqual(saved)
+  })
+
+  test("never gives another connection's models", async () => {
+    const path = await file()
+    await saveCatalog(path, "credential:cred_a", saved)
+    expect(await loadCatalog(path, "credential:cred_b")).toBeUndefined()
+  })
+
+  test("gives nothing for a missing, corrupt or malformed file", async () => {
+    const path = await file()
+    expect(await loadCatalog(path, "credential:cred_a")).toBeUndefined()
+    await saveCatalog(path, "credential:cred_a", saved)
+    await writeFile(path, "{not json")
+    expect(await loadCatalog(path, "credential:cred_a")).toBeUndefined()
+    await writeFile(path, JSON.stringify({ connection: "credential:cred_a", models: [{ id: "x" }] }))
+    expect(await loadCatalog(path, "credential:cred_a")).toBeUndefined()
+    await writeFile(path, JSON.stringify({ connection: "credential:cred_a", models: [] }))
+    expect(await loadCatalog(path, "credential:cred_a")).toBeUndefined()
+  })
+
+  test("replaces the file whole and leaves no temp files", async () => {
+    const path = await file()
+    await saveCatalog(path, "credential:cred_a", saved)
+    await saveCatalog(path, "credential:cred_a", [{ ...saved[0], id: "gpt-6", modelID: "gpt-6", name: "gpt-6" }])
+    expect((await loadCatalog(path, "credential:cred_a"))?.map((model) => model.id)).toEqual(["gpt-6"])
+    expect(await readdir(join(path, ".."))).toEqual(["llmi-catalog.json"])
   })
 })

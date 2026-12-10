@@ -1,7 +1,9 @@
 import { Model, Plugin, Provider } from "@opencode/plugin"
 import type { ConnectionInfo as Connection } from "@opencode/client"
 import type { Server } from "node:http"
-import { connectionKey, retryDelay, toInventory, type DiscoveredModel } from "./catalog.ts"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { connectionKey, loadCatalog, retryDelay, saveCatalog, toInventory, type DiscoveredModel } from "./catalog.ts"
 import { startBridge } from "./bridge.ts"
 
 const providerID = Provider.ID.make("aumovio-llmi")
@@ -64,6 +66,10 @@ export default Plugin.define({
     let retry: ReturnType<typeof setTimeout> | undefined
     let closed = false
     const seconds = typeof ctx.options.refreshSeconds === "number" ? ctx.options.refreshSeconds : 900
+    const catalogFile =
+      typeof ctx.options.catalogFile === "string"
+        ? ctx.options.catalogFile
+        : join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "opencode", "llmi-catalog.json")
 
     const credential = async (connection: Connection) => {
       const value = await ctx.integration.connection.resolve(connection)
@@ -91,12 +97,24 @@ export default Plugin.define({
       retry = setTimeout(() => void refresh(), delay)
     }
 
+    // A plugin reload starts unpublished; without the provider opencode-quota hides the LLMi
+    // rows too. So when the gateway fails, publish this connection's last good catalog.
+    const useSaved = async (current: number, connection: Connection | undefined) => {
+      if (published || !connection) return
+      const models = await loadCatalog(catalogFile, connectionKey(connection))
+      if (!models || closed || current !== generation) return
+      published = { models, connection }
+      await ctx.provider.reload()
+      console.log(`[llmi] gateway unavailable: published ${models.length} saved chat models`)
+    }
+
     const refresh = async () => {
       const current = ++generation
       clearTimeout(retry)
       retry = undefined
+      let connection: Connection | undefined
       try {
-        const connection = await ctx.integration.connection.active(providerID)
+        connection = await ctx.integration.connection.active(providerID)
         const auth = connection ? await credential(connection) : undefined
         if (!connection || !auth) {
           if (published) {
@@ -118,6 +136,7 @@ export default Plugin.define({
         ])
         if (!modelsResponse.ok || !infoResponse.ok) {
           console.warn(`[llmi] catalog refresh failed: models=${modelsResponse.status} info=${infoResponse.status}`)
+          await useSaved(current, connection)
           failed(current)
           return
         }
@@ -127,8 +146,14 @@ export default Plugin.define({
         failures = 0
         await ctx.provider.reload()
         console.log(`[llmi] published ${models.length} chat models with gateway pricing`)
+        if (models.length > 0) {
+          await saveCatalog(catalogFile, connectionKey(connection), models).catch((error) =>
+            console.warn(`[llmi] could not save the catalog: ${String(error).slice(0, 160)}`),
+          )
+        }
       } catch (error) {
         console.warn(`[llmi] catalog refresh failed: ${String(error).slice(0, 160)}`)
+        await useSaved(current, connection).catch(() => undefined)
         failed(current)
       }
     }

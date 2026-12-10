@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { dirname } from "node:path"
+
 export const ANTHROPIC_PACKAGE = "@opencode/ai/providers/anthropic-compatible"
 export const RESPONSES_PACKAGE = "@opencode/ai/providers/openai-compatible/responses"
 
@@ -49,6 +53,46 @@ export function retryDelay(failures: number, refreshSeconds: number): number | u
   const delay = 30_000 * 2 ** (failures - 1)
   const limit = (refreshSeconds > 0 ? refreshSeconds : 900) * 1000
   return delay < limit ? delay : undefined
+}
+
+function isModel(value: unknown): value is DiscoveredModel {
+  const model = value as JsonObject
+  return (
+    !!model &&
+    typeof model === "object" &&
+    typeof model.id === "string" &&
+    typeof model.modelID === "string" &&
+    typeof model.name === "string" &&
+    !!model.capabilities &&
+    typeof model.capabilities === "object" &&
+    !!model.limit &&
+    typeof model.limit === "object" &&
+    Array.isArray(model.cost)
+  )
+}
+
+/** The last good catalog of this connection, so a reload while the gateway fails keeps the provider. */
+export async function loadCatalog(file: string, connection: string): Promise<DiscoveredModel[] | undefined> {
+  try {
+    const saved = JSON.parse(await readFile(file, "utf8"))
+    if (saved?.connection !== connection || !Array.isArray(saved.models) || saved.models.length === 0) return undefined
+    return saved.models.every(isModel) ? saved.models : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Written whole (temp file, then rename): every location's instance saves to the same file. */
+export async function saveCatalog(file: string, connection: string, models: DiscoveredModel[]): Promise<void> {
+  await mkdir(dirname(file), { recursive: true })
+  const temp = `${file}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temp, JSON.stringify({ connection, savedAt: new Date().toISOString(), models }), { mode: 0o600 })
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true })
+    throw error
+  }
 }
 
 function perMillion(value: unknown): number {
