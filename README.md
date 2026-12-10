@@ -386,8 +386,9 @@ Context management uses V2's built-in compaction (`compaction.auto: true`), not 
   `~/gitprojects/<repo>` and links `.config/opencode/plugins/llmi` to its `opencode/` folder
   (git-ignored here); edits in the clone are live. Re-run without a URL to update it.
   Existing checkout from before the move: clone the repo to `~/gitprojects/<repo>` first, then
-  `git pull` here and right away `./install --llmi-clients <git-url>`, so OpenCode is without
-  the plugin only for seconds.
+  `git pull` here and right away `./install --llmi-clients <git-url>` (it refuses a leftover real
+  `plugins/llmi` folder; move that aside first), then `/reload` or `opencode reload`: OpenCode does
+  not retry a plugin that failed to load while the link was missing.
 - Loads the LLMi chat models and prices from the gateway, picks the API on which each model's
   prompt cache works, and serves the optional LLMi quota rows for opencode-quota.
 - The work config turns on built-in `warming` (keep-alives for up to 30 minutes, every 4.5
@@ -497,6 +498,7 @@ Here are some additional tools that I use in my development environment:
 bash test/install-only.sh              # ./install --only pieces, hermetic: fake commands, temp HOME
 ./run ci:keys:linux                    # same in Ubuntu 24.04, Ubuntu 26.04 and Arch containers
 ./run ci:install:linux ubuntu:26.04    # full first pass in one container, then checks the result
+bash test/llmi-clients.sh              # --llmi-clients pass, hermetic: temp HOME, local clients repo (not in CI)
 test/opencode-agents.sh                # local only: global OpenCode subagents load with the intended models and permissions
 test/ai-inventory.sh                   # local only: agents, skills, model families and context budget match the private wiki inventory (warns without it)
 test/ai-inventory.sh --self-test       # the checker and the zsh opencode wrapper against fixtures

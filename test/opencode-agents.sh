@@ -336,8 +336,8 @@ if WORK:
             fail(f"policy does not deny {res}")
     # The llmi plugin is the only LLMi source: models and prices come from the
     # gateway, the key from the stored /connect login, never from config.
-    if "aumovio-llmi" in cfg.get("providers", {}):
-        fail("aumovio-llmi is defined in config; the llmi plugin owns it")
+    if any("llmi" in p for p in cfg.get("providers", {})):
+        fail("an LLMi provider is defined in config; the llmi plugin owns it")
     opts = llmi_entry(cfg).get("options", {})
     if any(s in k.lower() for k in opts for s in ("key", "auth", "token", "secret")):
         fail("llmi plugin options carry a credential")

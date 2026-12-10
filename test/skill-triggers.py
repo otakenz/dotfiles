@@ -62,10 +62,12 @@ def hidden(path):
 def gateway():
     url = os.environ.get("AI_COUNT_URL")
     if not url:
-        m = re.search(
-            r'const baseURL = "([^"]+)"',
-            (CFG / "plugins" / "llmi" / "index.ts").read_text(),
-        )
+        plugin = CFG / "plugins" / "llmi" / "index.ts"
+        if not plugin.is_file():
+            sys.exit(
+                "FAIL: no llmi plugin; run ./install --llmi-clients or set AI_COUNT_URL"
+            )
+        m = re.search(r'const baseURL = "([^"]+)"', plugin.read_text())
         url = m.group(1) if m else ""
     if not url.lower().startswith("https://"):
         sys.exit("FAIL: no https gateway URL")
