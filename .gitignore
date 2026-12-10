@@ -31,3 +31,6 @@ node_modules/
 __pycache__/
 *.bk*
 *.bak*
+
+# LLMi plugin: a link to its own repo (./install --llmi-clients)
+.config/opencode/plugins/llmi

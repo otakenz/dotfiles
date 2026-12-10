@@ -379,37 +379,21 @@ Add server plugins by editing `opencode.json` / `opencode_work.json` here, not w
 
 Context management uses V2's built-in compaction (`compaction.auto: true`), not a plugin.
 
-4. `llmi` (local, `.config/opencode/plugins/llmi/`, work config only)
+4. `llmi` (own repo, linked as `.config/opencode/plugins/llmi`, work config only)
 
-- Loads the AUMOVIO LLMi chat models, limits and USD prices from the gateway
-  (`/v1/models`, `/v1/model/info`) every 15 minutes, so new models need no config edit
-- Saves each good catalog to `~/.cache/opencode/llmi-catalog.json` (option `catalogFile`), per
-  connection. When the gateway fails and nothing is published (after a plugin reload), it
-  publishes that saved list, so the provider, its models and the quota rows stay. Requests to
-  a model still fail while the gateway refuses them.
-- Claude models use the Messages API (prompt caching), GPT models the Responses API,
-  others Chat Completions with `prompt_cache_key` so LiteLLM routes a session to a warm cache.
-  Measured on turn 2: Claude and GPT read the whole prefix from cache, DeepSeek usually does
-  (about 10x cheaper per turn). The old Chat Completions setup sent no cache markers for Claude.
-- Claude models pin the prompt-cache TTL to 5m (`settings.cache.ttl`); the work config does the
-  same for `github-copilot`. A 5m entry can't be upgraded to 1h later: switching mid-session
-  rewrites the whole prefix at the 1h price (measured), so sessions stay at 5m.
+- Lives in its own work repo (OpenCode plugin and VS Code extension, with their tests and
+  setup notes). On a work PC, `./install --llmi-clients <git-url>` clones it to
+  `~/gitprojects/<repo>` and links `.config/opencode/plugins/llmi` to its `opencode/` folder
+  (git-ignored here); edits in the clone are live. Re-run without a URL to update it.
+  Existing checkout from before the move: clone the repo to `~/gitprojects/<repo>` first, then
+  `git pull` here and right away `./install --llmi-clients <git-url>`, so OpenCode is without
+  the plugin only for seconds.
+- Loads the LLMi chat models and prices from the gateway, picks the API on which each model's
+  prompt cache works, and serves the optional LLMi quota rows for opencode-quota.
 - The work config turns on built-in `warming` (keep-alives for up to 30 minutes, every 4.5
   minutes). `plugins/warm-fix` makes them hit the cache: keep-alives skip the `context` hook
   where opencode-mem adds its memory block, so it reuses the last turn's system prompt.
   Without it the first keep-alive rewrites the prefix and warming stops (measured).
-- Optional quota rows: a loopback bridge (`127.0.0.1:43117/quota`) turns
-  `/v1/budget/status` and `/v1/cost/summary` into `quota-v1` rows (Budget, 7d spend) for
-  opencode-quota (`llmi-budget`: `mode: "remote-api"`, `format: "quota-v1"`, no adapter).
-  When a call fails (the budget platform often answers 502), its last good row stays and a
-  Status row says what is stale and why, instead of all rows disappearing.
-  It needs its own token, never the LLMi key. Before switching `llmi-budget` on in
-  `/quota_settings`: `opencode service set env LLMI_QUOTA_TOKEN "$(openssl rand -hex 32)"`,
-  then `opencode service restart`. Without the token the bridge rejects every request.
-- Key: `/connect` → Other, ID `aumovio-llmi`. Tests: `bun test ./.config/opencode/plugins/llmi/`
-- VS Code counterpart (LLMi as its own provider in VS Code chat): [`vscode-llmi/`](vscode-llmi/README.md), an
-  extension that keeps the LLMi models in `chatLanguageModels.json` in sync. Built and
-  installed separately (`bun run package`, then `code --install-extension`), not by `./install`.
 
 5. `cache-timer` (local TUI plugin, `.config/opencode/tui-plugins/cache-timer/`)
 

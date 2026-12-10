@@ -14,7 +14,7 @@ description: Use when CI fails in the dotfiles repo (shellcheck, macOS job), bef
 | `ci.yml` | Keys phase (ubuntu-26.04) | same | `known_issue: true`, so it may fail without failing the run (libgcrypt 1.12.0, LP #2174038, "Bad secret key") |
 | `install.yml` | Full install (4 platforms) | `test/install-prep.sh`, `./install`, `test/install-check.sh` | ~10 min |
 
-`test/wiki.sh` and `test/ai-inventory.sh` are not in CI; run them by hand.
+`test/wiki.sh`, `test/llmi-clients.sh` and `test/ai-inventory.sh` are not in CI; run them by hand.
 
 The repo is public: `.githooks/pre-push` (enabled by `./install`) runs `test/public-leak.sh` on the pushed range and blocks company identifiers in added lines and commit messages. Patterns live in the private wiki (`~/wiki/ai-workflow/public-leak-patterns.txt`, or `$PUBLIC_LEAK_PATTERNS`); bypass deliberately with `git push --no-verify`. Test: `bash test/public-leak-test.sh` (in CI).
 
@@ -73,6 +73,7 @@ ruff check && ruff format --check --diff
 KEYS_TESTS="t1_work_pc_fresh t10_renewed_in_public" bash test/keys.sh   # subset; omit for all
 ONLY_TESTS="t_wsl_installs t_tmux_updates" bash test/install-only.sh     # subset; t_ prefix required
 bash test/wiki.sh
+bash test/llmi-clients.sh
 bash test/ai-inventory.sh            # add --record to write the daily context table
 # --daily runs from the `opencode` wrapper in .config/zsh/.aliases; --status shows its problems
 ```

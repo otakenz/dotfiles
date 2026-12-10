@@ -232,6 +232,10 @@ AI_WIKI_DIR="${AI_WIKI_DIR:-${HOME}/wiki/ai-workflow}"
 WIKI_PASS=
 WIKI_URL=
 
+LLMI_CLIENTS_DIR="${LLMI_CLIENTS_DIR:-}"
+LLMI_PASS=
+LLMI_URL=
+
 KEYS_TMP=
 KEYS_ROLLBACK_FPR=
 KEYS_RESTORED=()
@@ -1737,6 +1741,15 @@ EOF
 EOF
   fi
 
+  if [ "${IS_WORK_PC}" = "1" ] && [ ! -L "${DOTFILES_PATH}/.config/opencode/plugins/llmi" ]; then
+    cat <<EOF
+  Work PC: link the LLMi OpenCode plugin (its own repo; the work SSH key
+  must be registered first):
+       ${DOTFILES_PATH}/install --llmi-clients <git-url>
+
+EOF
+  fi
+
   cat <<EOF
 You can safely close this terminal.
 
@@ -2344,6 +2357,50 @@ setup_wiki() {
   fi
 }
 
+# LLMi clients pass: clone the repo holding the LLMi OpenCode plugin and VS Code
+# extension (or update it), and link its opencode/ folder as the llmi plugin.
+# Separate from the main run because the clone needs the work SSH key.
+setup_llmi_clients() {
+  local url="${1}" dir="${LLMI_CLIENTS_DIR}"
+  local link="${DOTFILES_PATH}/.config/opencode/plugins/llmi"
+
+  # The link must hold an absolute path: a relative one resolves from plugins/.
+  [ -z "${dir}" ] || [ "${dir#/}" != "${dir}" ] || dir="${PWD}/${dir}"
+  if [ -e "${link}" ] && [ ! -L "${link}" ]; then
+    _error "${link} is a real folder (from an older checkout?); move it away first"
+  fi
+  if [ -z "${dir}" ] && [ -z "${url}" ] && [ -L "${link}" ]; then
+    dir="$(readlink "${link}")"
+    [ "${dir#/}" != "${dir}" ] || dir="$(dirname "${link}")/${dir}"
+    dir="$(dirname "${dir}")"
+    [ ! -d "${dir}" ] || dir="$(cd "${dir}" && pwd)"
+  fi
+  if [ -z "${dir}" ] || { [ -z "${url}" ] && [ ! -d "${dir}/.git" ]; }; then
+    if [ -z "${url}" ]; then
+      [[ -t 0 ]] || _error "Give the LLMi clients repo URL: ./install --llmi-clients URL"
+      read -rp "Git URL of the LLMi clients repo: " url
+      [ -n "${url}" ] || _error "Give the LLMi clients repo URL: ./install --llmi-clients URL"
+    fi
+    [ -n "${dir}" ] || dir="${HOME}/gitprojects/$(basename "${url%/}" .git)"
+  fi
+
+  if [ -d "${dir}/.git" ]; then
+    _info "Updating LLMi clients in ${dir}"
+    git -C "${dir}" pull --ff-only || _error "Could not update ${dir}; resolve it by hand"
+  elif [ -e "${dir}" ]; then
+    _error "${dir} exists but is not a git repository; move it away or set LLMI_CLIENTS_DIR"
+  else
+    _info "Cloning LLMi clients into ${dir}"
+    mkdir -p "$(dirname "${dir}")"
+    git clone "${url}" "${dir}" || _error "Could not clone ${url}"
+  fi
+
+  [ -d "${dir}/opencode" ] || _error "${dir} has no opencode/ folder; is it the LLMi clients repo?"
+  mkdir -p "$(dirname "${link}")"
+  ln -sfn "${dir}/opencode" "${link}"
+  _info "OpenCode loads the llmi plugin from ${dir}/opencode"
+}
+
 _check_pieces() {
   [ -n "${ONLY_PIECES}" ] || return 0
 
@@ -2411,6 +2468,12 @@ LOCAL=1 ./install
 # loads its instructions.md as personal rules when present.
 ./install --wiki [URL]
 
+# LLMi clients pass (work PC): clone the repo with the LLMi OpenCode plugin and
+# VS Code extension to ~/gitprojects/<repo> (or LLMI_CLIENTS_DIR), or update
+# it, and link its opencode/ folder as .config/opencode/plugins/llmi. Without
+# a URL it updates the clone the link points to.
+./install --llmi-clients [URL]
+
 # Re-run single pieces (comma separated, always in this order):
 #   zsh      zsh plugins and powerlevel10k
 #   wezterm  install or update WezTerm nightly (WSL: also its config
@@ -2460,6 +2523,17 @@ while [ "${#}" -gt 0 ]; do
     WIKI_PASS=1
     WIKI_URL="${1#*=}"
     ;;
+  --llmi-clients)
+    LLMI_PASS=1
+    if [ -n "${2:-}" ] && [ "${2#-}" = "${2}" ]; then
+      LLMI_URL="${2}"
+      shift
+    fi
+    ;;
+  --llmi-clients=*)
+    LLMI_PASS=1
+    LLMI_URL="${1#*=}"
+    ;;
   --only)
     [ -n "${2:-}" ] || _error "'--only' needs piece names, e.g. --only wezterm,tmux"
     ONLY_PIECES="${2}"
@@ -2480,12 +2554,12 @@ while [ "${#}" -gt 0 ]; do
   shift
 done
 
-if [ -n "${KEYS_DIR}" ] && [ -n "${WIKI_PASS}" ]; then
-  _error "Run '--keys' and '--wiki' one at a time"
-fi
-
-if [ -n "${ONLY_PIECES}" ] && { [ -n "${KEYS_DIR}" ] || [ -n "${WIKI_PASS}" ]; }; then
-  _error "Run '--only', '--keys' and '--wiki' one at a time"
+passes=0
+for p in "${ONLY_PIECES}" "${KEYS_DIR}" "${WIKI_PASS}" "${LLMI_PASS}"; do
+  [ -n "${p}" ] && passes=$((passes + 1))
+done
+if [ "${passes}" -gt 1 ]; then
+  _error "Run '--only', '--keys', '--wiki' and '--llmi-clients' one at a time"
 fi
 
 _check_pieces
@@ -2497,6 +2571,11 @@ fi
 
 if [ -n "${WIKI_PASS}" ]; then
   setup_wiki "${WIKI_URL}"
+  exit
+fi
+
+if [ -n "${LLMI_PASS}" ]; then
+  setup_llmi_clients "${LLMI_URL}"
   exit
 fi
 
